@@ -133,25 +133,62 @@ export function BrandLogo({ size = 'lg', showTagline = false }) {
 
         {/* Wordmark */}
         {isLarge ? (
-          <h1 className="flex items-center text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight uppercase select-none leading-none">
-            <span className="text-transparent bg-clip-text bg-gradient-to-br from-cyan-300 via-indigo-400 to-fuchsia-400 drop-shadow-[0_0_24px_rgba(129,140,248,0.35)]">
+          <h1 className="flex items-center text-4xl sm:text-6xl lg:text-7xl font-black italic -skew-x-6 tracking-tight uppercase select-none leading-none">
+            <span className="text-transparent bg-clip-text bg-gradient-to-br from-cyan-300 via-indigo-400 to-fuchsia-400 drop-shadow-[0_0_24px_rgba(129,140,248,0.35)] pr-1">
               SD
             </span>
             <span
               className="mx-2 sm:mx-3.5 inline-block w-2.5 sm:w-4 h-1 sm:h-1.5 rounded-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-fuchsia-400 shadow-[0_0_12px_rgba(34,211,238,0.65)]"
               aria-hidden="true"
             />
-            <span className="text-transparent bg-clip-text bg-gradient-to-b from-white via-zinc-100 to-zinc-400 tracking-wide">
-              SHARE
+            <span className="inline-flex items-center relative leading-none">
+              <motion.svg
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-[1.05em] w-auto text-cyan-400 mr-[-0.12em] skew-x-6 z-10"
+                aria-label="S"
+                animate={{
+                  scale: [0.97, 1.06, 0.97],
+                  opacity: [0.85, 1, 0.85],
+                  filter: [
+                    'drop-shadow(0 0 10px rgba(34,211,238,0.55))',
+                    'drop-shadow(0 0 22px rgba(34,211,238,0.95))',
+                    'drop-shadow(0 0 10px rgba(34,211,238,0.55))',
+                  ],
+                }}
+                transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+              >
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+              </motion.svg>
+              <motion.span
+                className="text-[0.86em] text-transparent bg-clip-text bg-gradient-to-r from-zinc-400 via-white to-zinc-400 tracking-wide pr-2"
+                animate={{ backgroundPosition: ['200% 0', '-200% 0'] }}
+                transition={{ duration: 3.5, repeat: Infinity, ease: 'linear' }}
+                style={{ backgroundSize: '200% 100%' }}
+              >
+                HARE
+              </motion.span>
             </span>
           </h1>
         ) : (
-          <span className="flex items-center text-base sm:text-lg font-extrabold tracking-tight uppercase select-none leading-none">
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-indigo-400 to-fuchsia-400">
+          <span className="flex items-center text-base sm:text-lg font-extrabold italic -skew-x-6 tracking-tight uppercase select-none leading-none">
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-indigo-400 to-fuchsia-400 pr-0.5">
               SD
             </span>
             <span className="mx-1 text-zinc-500 font-semibold">-</span>
-            <span className="text-zinc-100">SHARE</span>
+            <span className="inline-flex items-center">
+              <svg
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-[1.05em] w-auto text-cyan-400 drop-shadow-[0_0_8px_rgba(34,211,238,0.6)] mr-[-0.1em] skew-x-6"
+                aria-label="S"
+              >
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+              </svg>
+              <span className="text-[0.88em] text-zinc-100 pr-1">HARE</span>
+            </span>
           </span>
         )}
       </div>
