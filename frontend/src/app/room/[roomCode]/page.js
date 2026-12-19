@@ -26,9 +26,28 @@ export default function RoomPage(props) {
   
   const { status, isCreator, logs } = useSelector((state) => state.room);
   const { files, transfers } = useSelector((state) => state.transfer);
-  const { selectedFiles, handleFileSelect, startTransfer, requestDownload, cancelTransfer, removeFromQueue, handlePeerDisconnect } = useFileTransfer();
+  const {
+    handleFileSelect,
+    startTransfer,
+    requestDownload,
+    requestDownloadAll,
+    cancelTransfer,
+    removeFromQueue,
+    handlePeerDisconnect,
+    cleanupTransfers,
+  } = useFileTransfer();
 
   const [copied, setCopied] = useState(false);
+
+  const unannouncedCount = files.filter(
+    (f) => f.isMine && (!transfers[f.id] || transfers[f.id]?.status === 'idle')
+  ).length;
+
+  const downloadableCount = files.filter(
+    (f) =>
+      !f.isMine &&
+      (!transfers[f.id] || ['idle', 'waiting', 'disconnected', 'canceled'].includes(transfers[f.id]?.status))
+  ).length;
 
   useEffect(() => {
     if (!roomCode) return;
@@ -36,12 +55,7 @@ export default function RoomPage(props) {
     // Connect to Socket.IO and Join Room
     webrtcService.connectSocket(process.env.NEXT_PUBLIC_SOCKET_URL);
     dispatch(setRoomInfo({ roomId: roomCode, isCreator: mode === 'sender' }));
-    
-    if (mode === 'sender') {
-      webrtcService.joinRoom(roomCode, mode);
-    } else {
-      webrtcService.joinRoom(roomCode, mode);
-    }
+    webrtcService.joinRoom(roomCode, mode);
 
     // Save to local storage only for creators
     if (mode === 'sender') {
@@ -68,18 +82,31 @@ export default function RoomPage(props) {
       dispatch(setStatus('ready'));
     };
 
-    webrtcService.socket.on('room-deleted', () => {
+    webrtcService.onChannelClose = () => {
+      dispatch(setStatus('disconnected'));
+      handlePeerDisconnect();
+    };
+
+    const handleRoomDeleted = () => {
       alert('The creator has deleted this room.');
       router.push('/');
-    });
+    };
+
+    webrtcService.socket.on('room-deleted', handleRoomDeleted);
 
     return () => {
+      webrtcService.socket?.off('room-deleted', handleRoomDeleted);
+      webrtcService.onPeerJoin = null;
+      webrtcService.onPeerLeave = null;
+      webrtcService.onChannelOpen = null;
+      webrtcService.onChannelClose = null;
+      cleanupTransfers();
       webrtcService.socket?.emit('leave-room', roomCode);
       webrtcService.resetConnection();
       dispatch(resetRoom());
       dispatch(resetTransfers());
     };
-  }, [roomCode, mode, dispatch]);
+  }, [roomCode, mode, dispatch, router, handlePeerDisconnect, cleanupTransfers]);
 
   const copyRoomCode = () => {
     navigator.clipboard.writeText(roomCode);
@@ -142,82 +169,118 @@ export default function RoomPage(props) {
 
           {/* File List */}
           <Card>
-            <CardHeader>
-              <CardTitle>Transfer Queue</CardTitle>
-              <CardDescription>Files available for transfer</CardDescription>
+            <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <CardTitle>Transfer Queue</CardTitle>
+                <CardDescription>Files available for transfer</CardDescription>
+              </div>
+              {status === 'ready' && (unannouncedCount > 1 || downloadableCount > 1) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {unannouncedCount > 1 && (
+                    <Button size="sm" onClick={() => startTransfer()}>
+                      Announce All ({unannouncedCount})
+                    </Button>
+                  )}
+                  {downloadableCount > 1 && (
+                    <Button size="sm" onClick={requestDownloadAll}>
+                      Download All ({downloadableCount})
+                    </Button>
+                  )}
+                </div>
+              )}
             </CardHeader>
             <CardContent>
               {files.length === 0 ? (
                 <div className="text-center text-zinc-500 py-8">No files selected</div>
               ) : (
                 <div className="space-y-4">
-                  {files.map((file) => (
-                    <motion.div 
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      key={file.id} 
-                      className="bg-zinc-900/50 p-4 rounded-lg border border-zinc-800"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start mb-2 gap-3 sm:gap-0">
-                        <div className="min-w-0">
-                          <p className="font-medium truncate max-w-full sm:max-w-xs">
-                            {file.name}
-                            {file.isMine && <span className="ml-2 text-[10px] uppercase bg-indigo-500/20 text-indigo-400 px-2 py-0.5 rounded-full inline-block align-middle">Sent by you</span>}
-                          </p>
-                          <p className="text-xs text-zinc-400 mt-1 sm:mt-0">{(file.size / (1024 * 1024)).toFixed(2)} MB</p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {/* Sender Buttons */}
-                          {file.isMine && status === 'ready' && (!transfers[file.id] || transfers[file.id]?.status === 'idle') && (
-                            <Button size="sm" onClick={() => startTransfer(file.id)}>Announce</Button>
-                          )}
-                          {file.isMine && status === 'ready' && transfers[file.id] && ['waiting'].includes(transfers[file.id]?.status) && (
-                            <Button size="sm" variant="outline" disabled>Waiting...</Button>
-                          )}
-                          {file.isMine && status === 'ready' && transfers[file.id] && ['disconnected', 'canceled', 'completed'].includes(transfers[file.id]?.status) && (
-                            <Button size="sm" onClick={() => startTransfer(file.id)}>Resend</Button>
-                          )}
-                          
-                          {/* Receiver Buttons */}
-                          {!file.isMine && (!transfers[file.id] || ['idle', 'waiting', 'disconnected', 'canceled'].includes(transfers[file.id]?.status)) && (
-                            <Button size="sm" onClick={() => requestDownload(file.id)}>Download</Button>
-                          )}
-                          
-                          {transfers[file.id]?.status === 'transferring' && (
-                            <Button size="sm" variant="destructive" onClick={() => cancelTransfer(file.id)}>
-                              <XCircle className="w-4 h-4 mr-1" /> Cancel
-                            </Button>
-                          )}
-                          
-                          {transfers[file.id]?.status !== 'transferring' && (
-                            <Button size="sm" variant="ghost" className="text-red-400 hover:text-red-300 hover:bg-red-400/10" onClick={() => removeFromQueue(file.id)}>
-                              <Trash2 className="w-4 h-4" />
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                      
-                      {/* Progress Bar */}
-                      {transfers[file.id]?.status !== 'waiting' && (
-                        <div className="mt-4">
-                          <div className="flex justify-between text-xs text-zinc-400 mb-1">
-                            <span>{transfers[file.id]?.progress || 0}%</span>
+                  {files.map((file) => {
+                    const transfer = transfers[file.id];
+                    const transferStatus = transfer?.status;
+                    const isActive = ['transferring', 'queued', 'finalizing'].includes(transferStatus);
+
+                    return (
+                      <motion.div 
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        key={file.id} 
+                        className="bg-zinc-900/50 p-4 rounded-lg border border-zinc-800"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start mb-2 gap-3 sm:gap-0">
+                          <div className="min-w-0">
+                            <p className="font-medium truncate max-w-full sm:max-w-xs">
+                              {file.name}
+                              {file.isMine && <span className="ml-2 text-[10px] uppercase bg-indigo-500/20 text-indigo-400 px-2 py-0.5 rounded-full inline-block align-middle">Sent by you</span>}
+                            </p>
+                            <p className="text-xs text-zinc-400 mt-1 sm:mt-0">{(file.size / (1024 * 1024)).toFixed(2)} MB</p>
                           </div>
-                          <div className="w-full bg-zinc-800 rounded-full h-2 overflow-hidden">
-                            <motion.div 
-                              className="bg-indigo-500 h-full rounded-full"
-                              initial={{ width: 0 }}
-                              animate={{ width: `${transfers[file.id]?.progress || 0}%` }}
-                              transition={{ duration: 0.3 }}
-                            />
+                          <div className="flex flex-wrap items-center gap-2">
+                            {/* Sender Buttons */}
+                            {file.isMine && status === 'ready' && (!transfer || transferStatus === 'idle') && (
+                              <Button size="sm" onClick={() => startTransfer(file.id)}>Announce</Button>
+                            )}
+                            {file.isMine && status === 'ready' && transferStatus === 'waiting' && (
+                              <Button size="sm" variant="outline" disabled>Waiting...</Button>
+                            )}
+                            {file.isMine && transferStatus === 'queued' && (
+                              <Button size="sm" variant="outline" disabled>Queued...</Button>
+                            )}
+                            {file.isMine && status === 'ready' && ['disconnected', 'canceled', 'completed'].includes(transferStatus) && (
+                              <Button size="sm" onClick={() => startTransfer(file.id)}>Resend</Button>
+                            )}
+                            
+                            {/* Receiver Buttons */}
+                            {!file.isMine && status === 'ready' && (!transfer || ['idle', 'waiting', 'disconnected', 'canceled'].includes(transferStatus)) && (
+                              <Button size="sm" onClick={() => requestDownload(file.id)}>Download</Button>
+                            )}
+                            {!file.isMine && status === 'ready' && transferStatus === 'completed' && (
+                              <Button size="sm" variant="outline" onClick={() => requestDownload(file.id)}>Download Again</Button>
+                            )}
+                            {!file.isMine && transferStatus === 'queued' && (
+                              <Button size="sm" variant="outline" disabled>Queued...</Button>
+                            )}
+                            {!file.isMine && transferStatus === 'finalizing' && (
+                              <Button size="sm" variant="outline" disabled>
+                                <Loader2 className="w-4 h-4 mr-1 animate-spin" /> Saving...
+                              </Button>
+                            )}
+                            
+                            {['transferring', 'queued'].includes(transferStatus) && (
+                              <Button size="sm" variant="destructive" onClick={() => cancelTransfer(file.id)}>
+                                <XCircle className="w-4 h-4 mr-1" /> Cancel
+                              </Button>
+                            )}
+                            
+                            {!isActive && (
+                              <Button size="sm" variant="ghost" className="text-red-400 hover:text-red-300 hover:bg-red-400/10" onClick={() => removeFromQueue(file.id)}>
+                                <Trash2 className="w-4 h-4" />
+                              </Button>
+                            )}
                           </div>
-                          <p className="text-xs text-zinc-500 mt-2">
-                            Chunks: {transfers[file.id]?.receivedChunks || 0} / {file.totalChunks}
-                          </p>
                         </div>
-                      )}
-                    </motion.div>
-                  ))}
+                        
+                        {/* Progress Bar */}
+                        {transferStatus !== 'waiting' && (
+                          <div className="mt-4">
+                            <div className="flex justify-between text-xs text-zinc-400 mb-1">
+                              <span>{transfer?.progress || 0}%</span>
+                            </div>
+                            <div className="w-full bg-zinc-800 rounded-full h-2 overflow-hidden">
+                              <motion.div 
+                                className="bg-indigo-500 h-full rounded-full"
+                                initial={{ width: 0 }}
+                                animate={{ width: `${transfer?.progress || 0}%` }}
+                                transition={{ duration: 0.3 }}
+                              />
+                            </div>
+                            <p className="text-xs text-zinc-500 mt-2">
+                              Chunks: {transfer?.receivedChunks || 0} / {file.totalChunks}
+                            </p>
+                          </div>
+                        )}
+                      </motion.div>
+                    );
+                  })}
                 </div>
               )}
             </CardContent>

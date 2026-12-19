@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 const Button = forwardRef(({ className, variant = "default", size = "default", ...props }, ref) => {
   const variants = {
     default: "bg-indigo-600 text-white hover:bg-indigo-700 shadow-lg shadow-indigo-500/20",
+    destructive: "bg-red-600 text-white hover:bg-red-700 shadow-lg shadow-red-500/20",
     outline: "border border-zinc-700 bg-transparent hover:bg-zinc-800 text-zinc-100",
     ghost: "hover:bg-zinc-800 text-zinc-300 hover:text-zinc-50",
   };

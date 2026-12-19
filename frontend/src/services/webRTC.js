@@ -15,7 +15,9 @@ class WebRTCManager {
     this.roomCode = null;
     this.isCreator = false;
     this.onChannelOpen = null;
+    this.onChannelClose = null;
     this.onChannelMessage = null;
+    this.onBufferedAmountLow = null;
     this.onPeerJoin = null;
     this.onPeerLeave = null;
   }
@@ -164,11 +166,18 @@ class WebRTCManager {
 
     this.dataChannel.onclose = () => {
       console.log('Data channel closed');
+      if (this.onBufferedAmountLow) this.onBufferedAmountLow();
+      if (this.onChannelClose) this.onChannelClose();
+    };
+
+    this.dataChannel.onerror = (err) => {
+      console.error('Data channel error:', err);
+      if (this.onBufferedAmountLow) this.onBufferedAmountLow();
     };
   }
 
   async waitForBuffer() {
-    if (!this.dataChannel) return;
+    if (!this.dataChannel || this.dataChannel.readyState !== 'open') return;
     if (this.dataChannel.bufferedAmount < this.dataChannel.bufferedAmountLowThreshold) {
       return Promise.resolve();
     }
@@ -188,7 +197,11 @@ class WebRTCManager {
       // Fallback polling loop to fix Chrome bug where event drops during massive streams
       const checkBuffer = () => {
         if (resolved) return;
-        if (this.dataChannel && this.dataChannel.bufferedAmount < this.dataChannel.bufferedAmountLowThreshold) {
+        if (!this.dataChannel || this.dataChannel.readyState !== 'open') {
+          finish();
+          return;
+        }
+        if (this.dataChannel.bufferedAmount < this.dataChannel.bufferedAmountLowThreshold) {
           finish();
         } else {
           setTimeout(checkBuffer, 50); // Poll every 50ms
@@ -201,13 +214,20 @@ class WebRTCManager {
 
   sendData(data) {
     if (this.dataChannel && this.dataChannel.readyState === 'open') {
-      this.dataChannel.send(data);
-    } else {
-      console.error('Data channel is not open');
+      try {
+        this.dataChannel.send(data);
+        return true;
+      } catch (err) {
+        console.error('Failed to send data over DataChannel:', err);
+        return false;
+      }
     }
+    console.error('Data channel is not open');
+    return false;
   }
 
   resetConnection() {
+    if (this.onBufferedAmountLow) this.onBufferedAmountLow();
     if (this.dataChannel) this.dataChannel.close();
     if (this.peerConnection) this.peerConnection.close();
     this.dataChannel = null;

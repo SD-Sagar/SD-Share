@@ -24,7 +24,49 @@ export const hashChunk = async (arrayBuffer) => {
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 };
 
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+/**
+ * Frames a binary chunk with a compact JSON header containing fileId and chunkIndex
+ * so multi-file and bidirectional transfers never collide on the shared DataChannel.
+ */
+export const encodeChunkPacket = (fileId, chunkIndex, arrayBuffer) => {
+  const headerBytes = textEncoder.encode(JSON.stringify({ f: fileId, i: chunkIndex }));
+  const packet = new Uint8Array(4 + headerBytes.byteLength + arrayBuffer.byteLength);
+  const view = new DataView(packet.buffer);
+  view.setUint32(0, headerBytes.byteLength, false);
+  packet.set(headerBytes, 4);
+  packet.set(new Uint8Array(arrayBuffer), 4 + headerBytes.byteLength);
+  return packet.buffer;
+};
+
+/**
+ * Decodes a framed binary chunk packet into { fileId, chunkIndex, data }.
+ */
+export const decodeChunkPacket = (arrayBuffer) => {
+  if (arrayBuffer.byteLength < 4) {
+    throw new Error('Invalid chunk packet');
+  }
+  const view = new DataView(arrayBuffer);
+  const headerLength = view.getUint32(0, false);
+  if (headerLength === 0 || 4 + headerLength > arrayBuffer.byteLength) {
+    throw new Error('Corrupted chunk packet header');
+  }
+  const headerBytes = new Uint8Array(arrayBuffer, 4, headerLength);
+  const header = JSON.parse(textDecoder.decode(headerBytes));
+  const data = arrayBuffer.slice(4 + headerLength);
+  return {
+    fileId: header.f,
+    chunkIndex: header.i,
+    data,
+  };
+};
+
 export const mergeChunks = async (fileId, totalChunks, storageService) => {
+  if (totalChunks === 0) {
+    return new Blob([]);
+  }
   const chunks = [];
   let batchIndex = 0;
   while (true) {
@@ -47,5 +89,6 @@ export const downloadBlob = (blob, filename) => {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Delay revocation slightly so browsers do not abort large blob downloads
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 };

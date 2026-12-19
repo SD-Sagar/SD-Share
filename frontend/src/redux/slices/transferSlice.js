@@ -30,6 +30,18 @@ const transferSlice = createSlice({
         state.transfers[fileId].status = status;
       }
     },
+    resetFileTransfer: (state, action) => {
+      const { fileId, status = 'idle' } = action.payload;
+      if (state.transfers[fileId]) {
+        state.transfers[fileId] = {
+          progress: 0,
+          speed: 0,
+          eta: 0,
+          status,
+          receivedChunks: 0,
+        };
+      }
+    },
     updateTransferProgress: (state, action) => {
       const { fileId, progress, speed, eta, receivedChunks } = action.payload;
       if (state.transfers[fileId]) {
@@ -52,6 +64,7 @@ export const {
   addFiles, 
   updateTransferProgress, 
   updateTransferStatus,
+  resetFileTransfer,
   removeFile,
   resetTransfers 
 } = transferSlice.actions;

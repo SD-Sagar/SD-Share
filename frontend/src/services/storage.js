@@ -41,15 +41,11 @@ export const storageService = {
     return missing;
   },
 
-  async clearFileChunks(fileId, totalChunks) {
-    let batchIndex = 0;
-    while (true) {
-      const key = `${fileId}_chunk_batch_${batchIndex}`;
-      const exists = await localforage.getItem(key);
-      if (!exists) break;
-      await localforage.removeItem(key);
-      batchIndex++;
-    }
+  async clearFileChunks(fileId) {
+    const prefix = `${fileId}_chunk_`;
+    const keys = await localforage.keys();
+    const matchingKeys = keys.filter((k) => k.startsWith(prefix));
+    await Promise.all(matchingKeys.map((k) => localforage.removeItem(k)));
     await metadataStore.removeItem(fileId);
   },
 
