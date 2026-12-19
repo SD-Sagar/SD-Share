@@ -17,6 +17,11 @@ import {
   mergeChunks,
   downloadBlob,
 } from '../services/chunking';
+import {
+  createFolderZip,
+  extractDroppedItems,
+  groupFolderInputFiles,
+} from '../services/zip';
 import { store } from '../redux/store';
 
 const FLUSH_THRESHOLD_BYTES = 5 * 1024 * 1024;
@@ -24,6 +29,7 @@ const FLUSH_THRESHOLD_BYTES = 5 * 1024 * 1024;
 export const useFileTransfer = () => {
   const dispatch = useDispatch();
   const [selectedFiles, setSelectedFiles] = useState([]);
+  const [preparingFolder, setPreparingFolder] = useState(null);
   const selectedFilesRef = useRef([]);
 
   // Per-file receiving state keyed by fileId so multi-file and bidirectional transfers never collide
@@ -334,15 +340,20 @@ export const useFileTransfer = () => {
     };
   }, [dispatch, enqueueSendFile, flushReceiverBuffer, handleReceivePacket]);
 
-  const handleFileSelect = useCallback((files) => {
-    const fileArray = Array.from(files || []);
-    if (fileArray.length === 0) return;
+  const appendPreparedEntries = useCallback((entries) => {
+    if (!entries || entries.length === 0) return;
 
-    // Wrap File objects with a unique ID so selecting the same file multiple times works cleanly
-    const newFilesWithIds = fileArray.map((f) => ({
-      id: `${f.name}-${f.size}-${f.lastModified}-${Math.random().toString(36).substring(2, 9)}`.replace(/[^a-zA-Z0-9-]/g, ''),
-      file: f,
-    }));
+    // Wrap File objects with a unique ID so selecting the same file/folder multiple times works cleanly
+    const newFilesWithIds = entries.map((entry) => {
+      const f = entry.file;
+      return {
+        id: `${f.name}-${f.size}-${f.lastModified}-${Math.random().toString(36).substring(2, 9)}`.replace(/[^a-zA-Z0-9-]/g, ''),
+        file: f,
+        isFolder: Boolean(entry.isFolder),
+        folderName: entry.folderName || null,
+        fileCount: entry.fileCount ?? null,
+      };
+    });
 
     const allFiles = [...selectedFilesRef.current, ...newFilesWithIds];
     setSelectedFiles(allFiles);
@@ -355,10 +366,68 @@ export const useFileTransfer = () => {
       type: item.file.type,
       totalChunks: Math.ceil(item.file.size / CHUNK_SIZE),
       isMine: true,
+      isFolder: item.isFolder,
+      folderName: item.folderName,
+      fileCount: item.fileCount,
     }));
 
     dispatch(addFiles(metadataList));
   }, [dispatch]);
+
+  const handleFileSelect = useCallback((files) => {
+    const fileArray = Array.from(files || []);
+    if (fileArray.length === 0) return;
+    appendPreparedEntries(fileArray.map((file) => ({ file })));
+  }, [appendPreparedEntries]);
+
+  const packAndAddFolders = useCallback(async (folderGroups) => {
+    if (!folderGroups || folderGroups.length === 0) return;
+
+    for (const group of folderGroups) {
+      try {
+        setPreparingFolder({ name: group.name, done: 0, total: group.entries.filter((e) => !e.isDirectory).length });
+        const { zipFile, folderName, fileCount } = await createFolderZip(
+          group.name,
+          group.entries,
+          (done, total) => setPreparingFolder({ name: group.name, done, total })
+        );
+        appendPreparedEntries([{
+          file: zipFile,
+          isFolder: true,
+          folderName,
+          fileCount,
+        }]);
+        dispatch(addLog({ message: `Prepared folder "${folderName}" (${fileCount} files)` }));
+      } catch (error) {
+        dispatch(addLog({ message: `Could not prepare folder "${group.name}": ${error.message}`, type: 'error' }));
+      } finally {
+        setPreparingFolder(null);
+      }
+    }
+  }, [appendPreparedEntries, dispatch]);
+
+  const handleFolderSelect = useCallback(async (files) => {
+    const folderGroups = groupFolderInputFiles(files);
+    if (folderGroups.length === 0) {
+      dispatch(addLog({ message: 'Selected folder contains no files. Tip: You can also drag and drop folders.', type: 'error' }));
+      return;
+    }
+    await packAndAddFolders(folderGroups);
+  }, [dispatch, packAndAddFolders]);
+
+  const handleDropItems = useCallback(async (dataTransfer) => {
+    try {
+      const { looseFiles, folders } = await extractDroppedItems(dataTransfer);
+      if (looseFiles.length > 0) {
+        handleFileSelect(looseFiles);
+      }
+      if (folders.length > 0) {
+        await packAndAddFolders(folders);
+      }
+    } catch (error) {
+      dispatch(addLog({ message: `Error reading dropped items: ${error.message}`, type: 'error' }));
+    }
+  }, [dispatch, handleFileSelect, packAndAddFolders]);
 
   const startTransfer = useCallback((specificFileId = null) => {
     if (!webrtcService.dataChannel || webrtcService.dataChannel.readyState !== 'open') {
@@ -387,6 +456,9 @@ export const useFileTransfer = () => {
           size: file.size,
           fileType: file.type,
           totalChunks,
+          isFolder: Boolean(item.isFolder),
+          folderName: item.folderName || null,
+          fileCount: item.fileCount ?? null,
         },
       };
 
@@ -533,7 +605,10 @@ export const useFileTransfer = () => {
 
   return {
     selectedFiles,
+    preparingFolder,
     handleFileSelect,
+    handleFolderSelect,
+    handleDropItems,
     startTransfer,
     requestDownload,
     requestDownloadAll,

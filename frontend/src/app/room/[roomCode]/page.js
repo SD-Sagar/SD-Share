@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState, use } from 'react';
+import { useEffect, useState, useRef, use } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { Copy, UploadCloud, Play, Pause, CheckCircle2, AlertCircle, Loader2, ArrowLeft, Trash2, XCircle } from 'lucide-react';
+import { Copy, UploadCloud, Folder, CheckCircle2, Loader2, ArrowLeft, Trash2, XCircle } from 'lucide-react';
 import { setRoomInfo, setStatus, setPeerId, resetRoom } from '@/redux/slices/roomSlice';
 import { resetTransfers } from '@/redux/slices/transferSlice';
 import webrtcService from '@/services/webRTC';
@@ -27,7 +27,10 @@ export default function RoomPage(props) {
   const { status, isCreator, logs } = useSelector((state) => state.room);
   const { files, transfers } = useSelector((state) => state.transfer);
   const {
+    preparingFolder,
     handleFileSelect,
+    handleFolderSelect,
+    handleDropItems,
     startTransfer,
     requestDownload,
     requestDownloadAll,
@@ -38,6 +41,15 @@ export default function RoomPage(props) {
   } = useFileTransfer();
 
   const [copied, setCopied] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const folderInputRef = useRef(null);
+
+  useEffect(() => {
+    if (folderInputRef.current) {
+      folderInputRef.current.webkitdirectory = true;
+      folderInputRef.current.directory = true;
+    }
+  }, []);
 
   const unannouncedCount = files.filter(
     (f) => f.isMine && (!transfers[f.id] || transfers[f.id]?.status === 'idle')
@@ -144,12 +156,29 @@ export default function RoomPage(props) {
         {/* Main Content Area */}
         <div className="lg:col-span-2 space-y-6">
           
-          <Card className="border-dashed border-2 border-zinc-800 hover:border-indigo-500/50 transition-colors">
+          <Card
+            className={`border-dashed border-2 transition-colors ${
+              isDragging ? 'border-indigo-400 bg-indigo-500/10' : 'border-zinc-800 hover:border-indigo-500/50'
+            }`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+            }}
+            onDrop={async (e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              await handleDropItems(e.dataTransfer);
+            }}
+          >
             <CardContent className="flex flex-col items-center justify-center py-12">
               <UploadCloud className="w-12 h-12 text-zinc-500 mb-4" />
-              <h3 className="text-xl font-semibold mb-2">Select Files to Share</h3>
+              <h3 className="text-xl font-semibold mb-2">Select Files or Folder to Share</h3>
               <p className="text-zinc-400 text-sm mb-6 text-center max-w-sm">
-                Drag and drop files here, or click to select files. Files are transferred directly to the receiver.
+                Drag and drop files or folders here, or click to select. Everything is transferred directly to the receiver.
               </p>
               <input
                 type="file"
@@ -161,9 +190,33 @@ export default function RoomPage(props) {
                   e.target.value = null;
                 }}
               />
-              <Button onClick={() => document.getElementById('file-upload').click()}>
-                Browse Files
-              </Button>
+              <input
+                ref={folderInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                id="folder-upload"
+                onChange={async (e) => {
+                  const filesList = e.target.files;
+                  await handleFolderSelect(filesList);
+                  e.target.value = null;
+                }}
+              />
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <Button onClick={() => document.getElementById('file-upload').click()} disabled={Boolean(preparingFolder)}>
+                  Browse Files
+                </Button>
+                <Button variant="outline" onClick={() => folderInputRef.current?.click()} disabled={Boolean(preparingFolder)}>
+                  <Folder className="w-4 h-4 mr-2" />
+                  Browse Folder
+                </Button>
+              </div>
+              {preparingFolder && (
+                <div className="mt-4 flex items-center text-xs text-indigo-300">
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Preparing folder &ldquo;{preparingFolder.name}&rdquo; ({preparingFolder.done} / {preparingFolder.total} files)...
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -210,6 +263,12 @@ export default function RoomPage(props) {
                           <div className="min-w-0">
                             <p className="font-medium truncate max-w-full sm:max-w-xs">
                               {file.name}
+                              {file.isFolder && (
+                                <span className="ml-2 text-[10px] uppercase bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded-full inline-flex items-center gap-1 align-middle">
+                                  <Folder className="w-3 h-3" />
+                                  Folder{file.fileCount !== null && file.fileCount !== undefined ? ` • ${file.fileCount} files` : ''}
+                                </span>
+                              )}
                               {file.isMine && <span className="ml-2 text-[10px] uppercase bg-indigo-500/20 text-indigo-400 px-2 py-0.5 rounded-full inline-block align-middle">Sent by you</span>}
                             </p>
                             <p className="text-xs text-zinc-400 mt-1 sm:mt-0">{(file.size / (1024 * 1024)).toFixed(2)} MB</p>
